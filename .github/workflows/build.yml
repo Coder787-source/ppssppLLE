@@ -393,8 +393,27 @@ jobs:
       if: matrix.triple
       timeout-minutes: 12
       run: |
-        sudo apt-get update -y -qq
-        sudo apt-get install -y gcc-14-${{ matrix.triple }} g++-14-${{ matrix.triple }} binutils-${{ matrix.triple }} libgl-dev libglu1-mesa-dev qemu-user
+        packages=(gcc-14-${{ matrix.triple }} g++-14-${{ matrix.triple }} binutils-${{ matrix.triple }} libgl-dev libglu1-mesa-dev qemu-user)
+        apt_options=(-o Acquire::Retries=3)
+        if ! sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update -y -qq ||
+           ! sudo apt-get "${apt_options[@]}" install -y "${packages[@]}"; then
+          # Some hosted runners have incomplete package indexes or broken mirrors.
+          # Retry using the official archives for this exact Ubuntu release.
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$(dpkg --print-architecture)" = amd64
+          sources="$(mktemp --suffix=.list)"
+          trap 'rm -f "$sources"' EXIT
+          chmod 644 "$sources"
+          cat > "$sources" <<EOF
+        deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu/ $VERSION_CODENAME main universe restricted multiverse
+        deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu/ $VERSION_CODENAME-updates main universe restricted multiverse
+        deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu/ $VERSION_CODENAME-security main universe restricted multiverse
+        EOF
+          apt_options+=(-o "Dir::Etc::sourcelist=$sources" -o "Dir::Etc::sourceparts=-")
+          sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update -y
+          sudo apt-get "${apt_options[@]}" install -y "${packages[@]}"
+        fi
         sudo cmake/scripts/setup-cross.sh ${{ matrix.extra }}
 
     - name: Install iOS dependencies
